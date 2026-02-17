@@ -45,3 +45,18 @@ target/
 .mule/
 .DS_Store
 velocity.log
+# Secure Files
+secure.properties
+secure.yaml
+
+# Keys
+*.key
+*.jks
+*.pem
+
+# Mule Local
+target/
+.classpath
+.project
+.settings/
+.mule/
