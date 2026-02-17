@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+      http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+<configuration-properties file="secure.properties"/>
+
+    <!-- ================= SOURCE HTTP CONFIG ================= -->
+    <http:request-config name="Source_HTTP_Config">
+        <http:request-connection 
+            host="premiumlearning117-dev-ed.develop.my.salesforce.com"
+            protocol="HTTPS"/>
+    </http:request-config>
+
+
+    <!-- ================= TARGET HTTP CONFIG ================= -->
+    <http:request-config name="Target_HTTP_Config">
+        <http:request-connection 
+            host="primustechsystem-a-dev-ed.develop.my.salesforce.com"
+            protocol="HTTPS"/>
+    </http:request-config>
+
+
+    <!-- ================= MAIN FLOW ================= -->
+    <flow name="sync-account-flow">
+
+
+        <!-- Scheduler -->
+        <scheduler>
+            <scheduling-strategy>
+                <fixed-frequency frequency="2" timeUnit="MINUTES"/>
+            </scheduling-strategy>
+        </scheduler>
+
+
+
+        <!-- ================= SOURCE TOKEN ================= -->
+        <http:request method="POST"
+                      config-ref="Source_HTTP_Config"
+                      path="/services/oauth2/token">
+
+            <http:query-params>#[
+                  {
+                    grant_type : "client_credentials",
+                    client_id : p('source.clientId'),
+                    client_secret : p('source.secret')
+                  }]</http:query-params>
+
+        </http:request>
+
+
+        <set-variable variableName="sourceToken"
+                      value="#[payload.access_token]"/>
+
+
+
+        <!-- ================= TARGET TOKEN ================= -->
+        <http:request method="POST"
+                      config-ref="Target_HTTP_Config"
+                      path="/services/oauth2/token">
+
+            <http:query-params>#[
+                  {
+                    grant_type : "client_credentials",
+                    client_id : p('target.clientId'),
+                    client_secret : p('target.secret')
+                                      }
+                ]
+            </http:query-params>
+
+        </http:request>
+
+     <set-variable variableName="targetToken"
+                      value="#[payload.access_token]"/>
+
+
+
+        <!-- ================= SOURCE DATA ================= -->
+        <http:request method="GET"
+                      config-ref="Source_HTTP_Config"
+                      path="/services/apexrest/accountsync">
+
+            <http:headers>#[
+                  {
+                    Authorization : "Bearer " ++ vars.sourceToken,
+                    "Content-Type" : "application/json"
+                  }
+                ]
+            </http:headers>
+
+        </http:request>
+
+
+        <logger level="INFO" message="Source Accounts: #[payload]"/>
+
+
+
+        <!-- ================= LOOP ================= -->
+        <foreach collection="#[payload]">
+<try>
+
+            <ee:transform>
+                <ee:message>
+                    <ee:set-payload><![CDATA[
+%dw 2.0
+output application/json
+---
+{
+ Name: payload.Name,
+ Phone: payload.Phone,
+ BillingCity: payload.BillingCity
+}
+]]></ee:set-payload>
+                </ee:message>
+            </ee:transform>
+
+
+
+            <!-- ================= TARGET CREATE ================= -->
+            <http:request method="POST"
+                          config-ref="Target_HTTP_Config"
+                          path="/services/data/v60.0/sobjects/Account/">
+
+                <http:headers>#[
+                      {
+                        Authorization : "Bearer " ++ vars.targetToken,
+                        "Content-Type" : "application/json"
+                      }
+                    ]
+                </http:headers>
+
+            </http:request>
+            
+         <error-handler>
+
+            <on-error-continue logException="true">
+
+                <logger level="ERROR"
+                        message="Record Failed: #[payload] Error: #[error.description]"/>
+
+            </on-error-continue>
+
+        </error-handler>
+</try>
+
+        </foreach>
+
+<error-handler>
+
+    <on-error-propagate logException="true">
+
+        <logger level="ERROR"
+                message="Flow Failed: #[error.description]"/>
+
+    </on-error-propagate>
+
+</error-handler>
+
+    </flow>
+
+</mule>
